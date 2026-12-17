@@ -1,46 +1,46 @@
-# Night Owl Company: architecture guide to the forked codebase
+# Night Owl Company: hướng dẫn kiến trúc cho codebase bản fork
 
-> A visual map of `main` (forked from **Munder Difflin Classic 0.6.0**), written so we can extend it
-> with our own spec, mainly **UI/UX** and **AI observability**.
-> Snapshot: `main` @ `d98dc47f` (15 Dec 2026). Code is the source of truth; this is the map.
+> Bản đồ trực quan của `main` (fork từ **Munder Difflin Classic 0.6.0**), viết ra để ta mở rộng theo
+> spec riêng, chủ yếu là **UI/UX** và **AI observability**.
+> Snapshot: `main` @ `d98dc47f` (15/12/2026). Code là nguồn sự thật; đây là bản đồ.
 >
-> Upstream design docs worth reading next: [`HIVE.md`](../../HIVE.md) (multi-agent layer),
-> [`SPEC.md`](../../SPEC.md) (terminal/event plane), [`DESIGN.md`](../../DESIGN.md) (visual tokens),
-> [`TELEMETRY.md`](../../TELEMETRY.md) (outbound analytics contract),
-> [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) (upstream's short contributor map).
+> Tài liệu thiết kế của upstream nên đọc tiếp: [`HIVE.md`](../../HIVE.md) (lớp multi-agent),
+> [`SPEC.md`](../../SPEC.md) (terminal/event plane), [`DESIGN.md`](../../DESIGN.md) (visual token),
+> [`TELEMETRY.md`](../../TELEMETRY.md) (contract analytics gửi ra ngoài),
+> [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) (bản đồ ngắn cho contributor của upstream).
 
-## Contents
+## Mục lục
 
-1. [What the app is, in one picture](#1-what-the-app-is-in-one-picture)
-2. [Codebase at a glance](#2-codebase-at-a-glance)
-3. [Process and trust boundaries](#3-process-and-trust-boundaries)
-4. [Main process modules](#4-main-process-modules)
-5. [Agent lifecycle](#5-agent-lifecycle)
-6. [The hive: messaging and coordination](#6-the-hive-messaging-and-coordination)
-7. [Hook event plane and avatar state](#7-hook-event-plane-and-avatar-state)
-8. [Renderer (frontend) structure](#8-renderer-frontend-structure)
-9. [State and storage](#9-state-and-storage)
-10. [Observability today](#10-observability-today)
-11. [Guardrails and control](#11-guardrails-and-control)
-12. [Inbound channels: voice, Slack, webhooks, schedules](#12-inbound-channels-voice-slack-webhooks-schedules)
-13. [Where UI/UX and observability live, and how to extend them](#13-where-uiux-and-observability-live-and-how-to-extend-them)
-14. [Gotchas for contributors](#14-gotchas-for-contributors)
+1. [App là gì, qua một hình](#1-app-là-gì-qua-một-hình)
+2. [Tổng quan codebase](#2-tổng-quan-codebase)
+3. [Ranh giới process và trust](#3-ranh-giới-process-và-trust)
+4. [Các module của main process](#4-các-module-của-main-process)
+5. [Vòng đời agent](#5-vòng-đời-agent)
+6. [Hive: messaging và điều phối](#6-hive-messaging-và-điều-phối)
+7. [Hook event plane và trạng thái avatar](#7-hook-event-plane-và-trạng-thái-avatar)
+8. [Cấu trúc renderer (frontend)](#8-cấu-trúc-renderer-frontend)
+9. [State và storage](#9-state-và-storage)
+10. [Observability hiện tại](#10-observability-hiện-tại)
+11. [Guardrail và điều khiển](#11-guardrail-và-điều-khiển)
+12. [Kênh đầu vào: giọng nói, Slack, webhook, lịch chạy](#12-kênh-đầu-vào-giọng-nói-slack-webhook-lịch-chạy)
+13. [UI/UX và observability nằm ở đâu, và mở rộng thế nào](#13-uiux-và-observability-nằm-ở-đâu-và-mở-rộng-thế-nào)
+14. [Những điểm cần lưu ý cho contributor](#14-những-điểm-cần-lưu-ý-cho-contributor)
 
 ---
 
-## 1. What the app is, in one picture
+## 1. App là gì, qua một hình
 
-An **Electron desktop app** that runs a team of real AI CLI agents (Claude Code, Codex, Gemini,
-Grok, OpenCode, …) as an "office" you can watch. Each agent is a real terminal process. They
-coordinate through a local git repo of plain files (the **hive**). One privileged agent,
-**Michael** (the "god" agent), orchestrates the floor and escalates to you only when it matters.
+Một **app desktop Electron** chạy một team các AI CLI agent thật (Claude Code, Codex, Gemini,
+Grok, OpenCode, …) như một "văn phòng" bạn có thể quan sát. Mỗi agent là một process terminal thật.
+Chúng phối hợp qua một git repo local gồm các file thuần (**hive**). Một agent có đặc quyền,
+**Michael** (agent "god"), điều phối cả sàn và chỉ escalate lên bạn khi thật sự cần.
 
 ```mermaid
 flowchart LR
-    You(["You"])
-    subgraph App["Electron app"]
-        UI["Renderer (React + Pixi)<br/>office floor, terminals,<br/>kanban, memory, traces"]
-        Main["Main process (Node)<br/>spawn, route, observe, guard"]
+    You(["Bạn"])
+    subgraph App["App Electron"]
+        UI["Renderer (React + Pixi)<br/>sàn văn phòng, terminal,<br/>kanban, memory, trace"]
+        Main["Main process (Node)<br/>spawn, route, quan sát, bảo vệ"]
     end
     subgraph Agents["Agent processes (node-pty)"]
         God["Michael / god agent"]
@@ -48,82 +48,82 @@ flowchart LR
         A2["Worker B (codex)"]
         A3["Worker C (gemini …)"]
     end
-    Hive[("Hive<br/>local git repo of files<br/>memory, inbox/outbox,<br/>tasks.json, log.jsonl")]
-    Ext["Slack / Webhooks /<br/>Schedules / Voice"]
+    Hive[("Hive<br/>git repo local chứa file<br/>memory, inbox/outbox,<br/>tasks.json, log.jsonl")]
+    Ext["Slack / Webhook /<br/>Lịch chạy / Giọng nói"]
 
     You <--> UI
     UI <-- "IPC (window.cth)" --> Main
     Main -- "spawn + pty bytes" --> Agents
     Agents -- "hooks + OTel" --> Main
-    Agents -- "read/write own files" --> Hive
-    Main -- "route mail, single git committer" --> Hive
+    Agents -- "đọc/ghi file của chính mình" --> Hive
+    Main -- "route mail, git committer duy nhất" --> Hive
     Ext --> Main
-    God -. "delegates via outbox" .-> A1 & A2 & A3
+    God -. "giao việc qua outbox" .-> A1 & A2 & A3
 ```
 
 ---
 
-## 2. Codebase at a glance
+## 2. Tổng quan codebase
 
-| Area | Path | Size (approx.) | What lives there |
+| Khu vực | Đường dẫn | Kích thước (ước lượng) | Chứa gì |
 | --- | --- | --- | --- |
-| Main process | `src/main/` | 119 files, ~44k lines | Electron entry (`index.ts`, 8.4k lines), hive, pty, telemetry, breaker, integrations |
-| Core (Electron free) | `src/core/` | 21 files | Spawn path, hook server, git safety, secrets, fleet snapshot |
-| Preload bridge | `src/preload/` | ~1.9k lines | Typed `window.cth` API, ~326 IPC calls |
-| Renderer | `src/renderer/src/` | 309 files, ~55k lines | React UI, Pixi office scene, zustand store, IDE, realtime voice |
-| Shared | `src/shared/` | 132 files, ~19k lines | Pure logic + types used by both sides (unit tested) |
-| Tests | `test/*.test.cjs` | 122 files | `node --test`, mostly against `src/shared` and core logic |
-| Resources | `resources/` | | Hook shims, sidecars (`kg.cjs`, Slack trigger), bundled skills |
-| Marketing / blog | `docs/`, `blog/`, `landing-remotion/`, `seo/` | | GitHub Pages site, not part of the app |
+| Main process | `src/main/` | 119 file, ~44k dòng | Entry Electron (`index.ts`, 8.4k dòng), hive, pty, telemetry, breaker, integration |
+| Core (không phụ thuộc Electron) | `src/core/` | 21 file | Luồng spawn, hook server, git safety, secret, fleet snapshot |
+| Preload bridge | `src/preload/` | ~1.9k dòng | API `window.cth` có kiểu, ~326 IPC call |
+| Renderer | `src/renderer/src/` | 309 file, ~55k dòng | React UI, scene văn phòng Pixi, zustand store, IDE, giọng nói realtime |
+| Shared | `src/shared/` | 132 file, ~19k dòng | Logic thuần + type dùng chung cho cả hai phía (có unit test) |
+| Test | `test/*.test.cjs` | 122 file | `node --test`, chủ yếu test `src/shared` và logic core |
+| Resources | `resources/` | | Hook shim, sidecar (`kg.cjs`, Slack trigger), skill đi kèm |
+| Marketing / blog | `docs/`, `blog/`, `landing-remotion/`, `seo/` | | Site GitHub Pages, không thuộc app |
 
 **Stack:** Electron 32 · electron-vite · React 18 · zustand · Pixi.js 8 · xterm.js 5 · node-pty ·
-better-sqlite3 · Monaco/CodeMirror · i18next (11 locales) · OpenAI Realtime (voice) · PostHog (anonymous analytics).
+better-sqlite3 · Monaco/CodeMirror · i18next (11 ngôn ngữ) · OpenAI Realtime (giọng nói) · PostHog (analytics ẩn danh).
 
 ```mermaid
 flowchart TB
     subgraph src
         main["src/main<br/>Node / Electron main"]
-        core["src/core<br/>no electron imports"]
+        core["src/core<br/>không import electron"]
         preload["src/preload<br/>contextBridge"]
         renderer["src/renderer/src<br/>React app"]
-        shared["src/shared<br/>pure TS, both sides"]
+        shared["src/shared<br/>TS thuần, dùng cả hai phía"]
     end
     main --> core
     core --> main
     main --> shared
     core --> shared
     renderer --> shared
-    renderer -- "window.cth only" --> preload
+    renderer -- "chỉ qua window.cth" --> preload
     preload -- "ipcRenderer.invoke / on" --> main
 ```
 
-> `src/core` is the slow extraction of logic out of `index.ts` so it can run and be tested without
-> Electron (`PtyOwner`, `OfficeHost` interfaces in `src/core/host.ts` stand in for windows).
+> `src/core` là nơi logic được dần tách khỏi `index.ts` để có thể chạy và test mà không cần
+> Electron (các interface `PtyOwner`, `OfficeHost` trong `src/core/host.ts` thay cho window).
 
 ---
 
-## 3. Process and trust boundaries
+## 3. Ranh giới process và trust
 
 ```mermaid
 flowchart TB
-    subgraph R["Renderer process (sandboxed, no Node)"]
+    subgraph R["Renderer process (sandbox, không có Node)"]
         React["React UI + zustand"]
-        Pixi["Pixi office floor"]
+        Pixi["Sàn văn phòng Pixi"]
         Xterm["xterm.js terminals"]
-        RT["Realtime voice session<br/>(WebRTC to OpenAI)"]
+        RT["Session giọng nói realtime<br/>(WebRTC tới OpenAI)"]
     end
     subgraph P["Preload"]
-        Bridge["window.cth<br/>typed API"]
+        Bridge["window.cth<br/>API có kiểu"]
     end
-    subgraph M["Main process (Node, trusted)"]
+    subgraph M["Main process (Node, được tin)"]
         IPC["ipcMain handlers<br/>(index.ts)"]
         PTY["PtyManager"]
-        HS["HookServer<br/>UDS + loopback HTTP"]
-        OT["TelemetryCollector<br/>OTLP/HTTP on 127.0.0.1"]
-        BR["Integration broker<br/>loopback secret proxy"]
-        Sec["Sealed secret store"]
+        HS["HookServer<br/>UDS + HTTP loopback"]
+        OT["TelemetryCollector<br/>OTLP/HTTP trên 127.0.0.1"]
+        BR["Integration broker<br/>secret proxy loopback"]
+        Sec["Kho secret đã seal"]
     end
-    subgraph C["Agent CLIs (child processes)"]
+    subgraph C["Agent CLI (child process)"]
         CLI["claude / codex / gemini / …"]
         Shim["hook shims<br/>cth-hook, agy-hook, …"]
     end
@@ -132,41 +132,41 @@ flowchart TB
     IPC --> PTY --> CLI
     CLI --> Shim --> HS
     CLI -- "OTel push" --> OT
-    CLI -- "HTTP via capability token" --> BR
+    CLI -- "HTTP qua capability token" --> BR
     BR --> Sec
-    RT -- "ephemeral token only" --> IPC
+    RT -- "chỉ ephemeral token" --> IPC
 ```
 
-Key boundaries:
+Các ranh giới chính:
 
-- The renderer **never** touches the filesystem, git, secrets or child processes directly. Everything
-  goes through `window.cth` (`src/preload/index.ts`).
-- All listeners that agents talk to (hook HTTP, OTel collector, integration broker, Slack reply
-  server) bind to **127.0.0.1** and are the security boundary.
-- Real API keys never cross IPC. Voice gets a short-lived ephemeral token; agents get a capability
-  token for the broker, which injects the real secret upstream.
+- Renderer **không bao giờ** chạm trực tiếp vào filesystem, git, secret hay child process. Mọi thứ
+  đi qua `window.cth` (`src/preload/index.ts`).
+- Mọi listener mà agent nói chuyện cùng (hook HTTP, OTel collector, integration broker, Slack reply
+  server) đều bind vào **127.0.0.1** và chính là security boundary.
+- API key thật không bao giờ đi qua IPC. Phần giọng nói nhận một ephemeral token sống ngắn; agent nhận
+  capability token cho broker, broker sẽ inject secret thật ở upstream.
 
 ---
 
-## 4. Main process modules
+## 4. Các module của main process
 
-`src/main/index.ts` is the composition root: it constructs every manager, wires the callbacks
-between them, registers IPC handlers and runs the timers ("beats").
+`src/main/index.ts` là composition root: nó khởi tạo mọi manager, nối callback giữa chúng,
+đăng ký IPC handler và chạy các timer ("beat").
 
 ```mermaid
 flowchart LR
     Index["index.ts<br/>composition root"]
 
     subgraph Agents["Agent runtime"]
-        Spawn["core/spawnAgent.ts<br/>THE spawn path"]
+        Spawn["core/spawnAgent.ts<br/>luồng spawn DUY NHẤT"]
         Pty["pty.ts PtyManager<br/>+ ptySubmit.ts"]
-        Prov["shared/agentProvider.ts<br/>12 engine presets"]
-        Wake["workerWake.ts<br/>inbox-wake watchdog"]
+        Prov["shared/agentProvider.ts<br/>12 preset engine"]
+        Wake["workerWake.ts<br/>watchdog wake theo inbox"]
     end
 
-    subgraph HiveG["Hive / coordination"]
-        Hive["hive.ts HiveManager<br/>5.6k lines"]
-        Commit["hiveCommitQueue.ts<br/>single git committer"]
+    subgraph HiveG["Hive / điều phối"]
+        Hive["hive.ts HiveManager<br/>5.6k dòng"]
+        Commit["hiveCommitQueue.ts<br/>git committer duy nhất"]
         Roster["roster.ts"]
         Fleet["core/fleet.ts<br/>fleet.json"]
     end
@@ -174,11 +174,11 @@ flowchart LR
     subgraph Obs["Observability"]
         Hook["core/hookServer.ts"]
         Tel["telemetry.ts<br/>OTel collector"]
-        Trans["transcript.ts<br/>JSONL fallback"]
+        Trans["transcript.ts<br/>fallback JSONL"]
         Usage["usage.ts · pricing.ts<br/>tokenUsage.ts · costLifetime.ts"]
-        Limits["usageLimits.ts<br/>5h / weekly plan limits"]
+        Limits["usageLimits.ts<br/>giới hạn plan 5h / tuần"]
         Hist["historyService.ts"]
-        Ana["analytics.ts<br/>PostHog, outbound"]
+        Ana["analytics.ts<br/>PostHog, gửi ra ngoài"]
     end
 
     subgraph Guard["Guardrails"]
@@ -188,16 +188,16 @@ flowchart LR
     end
 
     subgraph Mem["Memory"]
-        Memory["memory.ts<br/>MemPalace CLI"]
-        Reflect["reflect.ts<br/>memory.md budget"]
+        Memory["memory.ts<br/>CLI MemPalace"]
+        Reflect["reflect.ts<br/>ngân sách memory.md"]
         KG["knowledge.ts<br/>knowledge graph"]
     end
 
-    subgraph In["Inbound / integrations"]
+    subgraph In["Đầu vào / integration"]
         Slack["slack*.ts"]
         Webhook["webhook.ts"]
         Sched["missions / triggers"]
-        RTm["realtime*.ts<br/>voice Michael"]
+        RTm["realtime*.ts<br/>Michael giọng nói"]
         Broker["integrationBroker.ts"]
     end
 
@@ -211,25 +211,25 @@ flowchart LR
     Hive --> Commit
 ```
 
-| Module | Responsibility |
+| Module | Trách nhiệm |
 | --- | --- |
-| `core/spawnAgent.ts` | Provider inference, missing-CLI card + installer, worktree isolation, hive provisioning, resume flags, then `PtyManager.spawn` |
-| `pty.ts`, `ptySubmit.ts` | node-pty lifecycle, streams bytes on `pty:data:<id>`; safe "type into the terminal" submission |
-| `hive.ts` | On-disk multi-agent layer: registry, memory, mailboxes, router, tasks, `log.jsonl`, cost ledger, hook wiring per engine |
-| `hiveCommitQueue.ts` | Batches hive changes into git commits off the main thread |
-| `core/hookServer.ts` | Receives lifecycle hooks from every agent, decides hook replies (drain inbox, deny, steer, halt), fans events to windows |
-| `telemetry.ts` | Embedded OTLP/HTTP JSON collector for Claude Code metrics + logs |
-| `breaker.ts`, `control.ts` | Runaway/cost circuit breaker policy; per-agent pause, steer, halt, tool gates |
-| `memory.ts`, `reflect.ts`, `knowledge.ts` | Semantic memory (MemPalace), memory file budget, knowledge graph |
-| `db.ts` | SQLite: window bounds + command history |
-| `retention.ts` | The only code that deletes user data (hourly sweep) |
-| `analytics.ts` | Anonymous outbound product analytics (allowlisted, see `TELEMETRY.md`) |
+| `core/spawnAgent.ts` | Suy ra provider, card báo thiếu CLI + installer, cô lập bằng worktree, provision hive, cờ resume, rồi `PtyManager.spawn` |
+| `pty.ts`, `ptySubmit.ts` | Vòng đời node-pty, stream byte trên `pty:data:<id>`; gửi kiểu "gõ vào terminal" an toàn |
+| `hive.ts` | Lớp multi-agent trên đĩa: registry, memory, mailbox, router, task, `log.jsonl`, cost ledger, nối hook cho từng engine |
+| `hiveCommitQueue.ts` | Gom thay đổi hive thành git commit ngoài main thread |
+| `core/hookServer.ts` | Nhận lifecycle hook từ mọi agent, quyết định hook reply (drain inbox, deny, steer, halt), fan event ra các window |
+| `telemetry.ts` | OTLP/HTTP JSON collector nhúng sẵn cho metrics + log của Claude Code |
+| `breaker.ts`, `control.ts` | Policy circuit breaker cho runaway/cost; pause, steer, halt, tool gate theo từng agent |
+| `memory.ts`, `reflect.ts`, `knowledge.ts` | Semantic memory (MemPalace), ngân sách file memory, knowledge graph |
+| `db.ts` | SQLite: kích thước window + lịch sử lệnh |
+| `retention.ts` | Code duy nhất xoá dữ liệu người dùng (quét hằng giờ) |
+| `analytics.ts` | Product analytics ẩn danh gửi ra ngoài (có allowlist, xem `TELEMETRY.md`) |
 
 ---
 
-## 5. Agent lifecycle
+## 5. Vòng đời agent
 
-### 5.1 Spawn sequence
+### 5.1 Trình tự spawn
 
 ```mermaid
 sequenceDiagram
@@ -245,45 +245,45 @@ sequenceDiagram
 
     UI->>IPC: pty spawn (agent opts, provider, model, cwd)
     IPC->>SP: spawnAgentCore(opts, owner)
-    SP->>SP: infer provider, check CLI installed + signed in
-    alt CLI missing
-        SP-->>UI: cliMissing card (Install runs installer)
+    SP->>SP: suy ra provider, kiểm tra CLI đã cài + đã đăng nhập
+    alt thiếu CLI
+        SP-->>UI: card cliMissing (nút Install chạy installer)
     end
-    SP->>SP: optional git worktree (isolate)
+    SP->>SP: git worktree tuỳ chọn (isolate)
     SP->>H: ensureAgent(meta)
     H->>H: write agents/<id>/identity.md, memory.md, inbox/, outbox/
-    H->>H: install hook bridge (settings / hooks.json / plugin / proxy)
+    H->>H: cài hook bridge (settings / hooks.json / plugin / proxy)
     H->>H: env: OTEL_* (claude), MEMPALACE_*, secrets, broker token
     H-->>SP: args + env
     SP->>P: spawn(cmd, args, env, cwd)
-    P->>CLI: node-pty process
+    P->>CLI: process node-pty
     P-->>UI: pty:data:<id> stream (xterm)
     CLI->>HS: SessionStart hook
     HS-->>UI: hive:hookEvent
-    CLI->>T: OTLP metrics/logs every 2–5 s
+    CLI->>T: OTLP metrics/log mỗi 2–5 giây
     T-->>UI: telemetry:event
     IPC-->>UI: hive:agentSpawned
 ```
 
-### 5.2 Agent status state machine (renderer view)
+### 5.2 State machine trạng thái agent (góc nhìn renderer)
 
-Status is derived in `src/renderer/src/hooks/useHive.ts` from hook events, with breaker state taking
-precedence and PTY silence as a fallback for engines without a turn-end hook.
+Status được suy ra trong `src/renderer/src/hooks/useHive.ts` từ hook event, trạng thái breaker được
+ưu tiên, và PTY im lặng là fallback cho engine không có hook kết thúc turn.
 
 ```mermaid
 stateDiagram-v2
     [*] --> booting: spawn
     booting --> idle: SessionStart
     idle --> working: UserPromptSubmit / PreToolUse
-    working --> working: PreToolUse → move to station<br/>PostToolUse
-    working --> idle: Stop / SubagentStop<br/>or PTY quiet (non-Claude)
-    working --> blocked: Notification (permission prompt)
-    blocked --> working: human approves in terminal
-    idle --> working: inbox nudge / queued message delivered
+    working --> working: PreToolUse → đi tới station<br/>PostToolUse
+    working --> idle: Stop / SubagentStop<br/>hoặc PTY im lặng (không phải Claude)
+    working --> blocked: Notification (hỏi quyền)
+    blocked --> working: người duyệt trong terminal
+    idle --> working: nhắc inbox / message trong queue được giao
     working --> breaker: breaker level ≠ healthy
-    breaker --> working: de-escalates on healthy beat
-    breaker --> stopped: hardStop (off by default)
-    idle --> sleeping: sleep / hold
+    breaker --> working: hạ mức ở beat healthy
+    breaker --> stopped: hardStop (mặc định tắt)
+    idle --> sleeping: ngủ / giữ
     sleeping --> idle: wake
     working --> exited: pty exit
     idle --> exited: pty exit / archive
@@ -291,58 +291,58 @@ stateDiagram-v2
     exited --> [*]
 ```
 
-### 5.3 Engines and how they report back
+### 5.3 Các engine và cách chúng báo lại
 
-Twelve presets in `src/shared/agentProvider.ts`. Each declares a **bridge**, which decides how much
-the app can observe and control:
+Mười hai preset trong `src/shared/agentProvider.ts`. Mỗi preset khai báo một **bridge**, quyết định
+app quan sát và điều khiển được bao nhiêu:
 
 ```mermaid
 flowchart LR
-    subgraph Native["Native hooks (richest)"]
+    subgraph Native["Native hook (phong phú nhất)"]
         claude["claude<br/>hooks + OTel + transcript"]
     end
-    subgraph Hooks["Hook bridges (shim)"]
+    subgraph Hooks["Hook bridge (shim)"]
         codex["codex"]
         gemini["gemini"]
         agy["antigravity"]
         opencode["opencode (plugin)"]
         pi["pi"]
     end
-    subgraph Proxy["Proxy bridge (synthesized events)"]
+    subgraph Proxy["Proxy bridge (event tổng hợp)"]
         qwen["qwen"]
         crush["crush"]
         grok["grok …"]
     end
-    subgraph None["No bridge"]
-        custom["custom command<br/>PTY only"]
+    subgraph None["Không có bridge"]
+        custom["lệnh tuỳ chỉnh<br/>chỉ PTY"]
     end
     Native --> HS["HookServer"]
     Hooks --> HS
-    Proxy -- "CostSample + synthesized idle" --> HS
-    None -. "PTY quiescence only" .-> UI["Renderer"]
+    Proxy -- "CostSample + idle tổng hợp" --> HS
+    None -. "chỉ dựa vào PTY im lặng" .-> UI["Renderer"]
 ```
 
-> Observability implication: only **Claude Code** gives OTel tool spans today. Codex and Antigravity
-> have their own usage readers (`codexUsage.ts`, `agyUsage.ts`); proxy engines send `CostSample`.
-> A custom command gives you nothing but terminal bytes.
+> Hệ quả với observability: hiện chỉ **Claude Code** cho OTel tool span. Codex và Antigravity
+> có reader usage riêng (`codexUsage.ts`, `agyUsage.ts`); engine kiểu proxy gửi `CostSample`.
+> Một lệnh tuỳ chỉnh không cho gì ngoài byte terminal.
 
 ---
 
-## 6. The hive: messaging and coordination
+## 6. Hive: messaging và điều phối
 
-The hive is `<harnessHome>/hive/`, a local git repo. Agents write only inside their own folder;
-the main process is the only router and the only git committer.
+Hive là `<harnessHome>/hive/`, một git repo local. Agent chỉ ghi trong thư mục của chính nó;
+main process là router duy nhất và git committer duy nhất.
 
 ```mermaid
 flowchart TB
     subgraph HiveDir["<harnessHome>/hive/  (git repo)"]
         PROTO["PROTOCOL.md"]
-        REG["registry.json<br/>roster, roles, status"]
-        BOARD["board.md<br/>shared blackboard (god writes)"]
+        REG["registry.json<br/>roster, vai trò, status"]
+        BOARD["board.md<br/>bảng chung (god ghi)"]
         TASKS["tasks.json<br/>task ledger / kanban"]
-        LOG["log.jsonl<br/>append-only event log"]
+        LOG["log.jsonl<br/>event log chỉ append"]
         COST["cost-ledger.jsonl"]
-        FLEET["fleet.json<br/>live snapshot for Michael"]
+        FLEET["fleet.json<br/>snapshot live cho Michael"]
         subgraph AG["agents/&lt;id&gt;/"]
             ID["identity.md"]
             MEM["memory.md (+ archives)"]
@@ -353,14 +353,14 @@ flowchart TB
     end
 ```
 
-### Message flow
+### Luồng message
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant B as Agent B
-    participant FS as hive files
-    participant R as Router (HiveManager.routeOnce, every 1.5 s)
+    participant FS as file trong hive
+    participant R as Router (HiveManager.routeOnce, mỗi 1.5 s)
     participant G as Commit queue
     participant HS as HookServer
     participant C as Agent C
@@ -369,44 +369,43 @@ sequenceDiagram
     B->>FS: write agents/B/outbox/<msg>.json (act: request, to: C)
     R->>FS: drain outbox → agents/C/inbox/<msg>.json
     R->>FS: append log.jsonl {kind: message}
-    R->>G: commit(msg) — batched git add/commit
+    R->>G: commit(msg) — gom git add/commit
     R-->>UI: hive:message
-    C->>HS: Stop hook (turn ended)
-    HS->>FS: unread mail in C's inbox?
-    alt mail waiting
+    C->>HS: Stop hook (turn kết thúc)
+    HS->>FS: inbox của C còn mail chưa đọc?
+    alt có mail đang chờ
         HS-->>C: {"decision":"block","reason": messages}
-        C->>C: keeps working on the request
-        C->>FS: reply via agents/C/outbox (act: inform/done, hops+1)
-    else idle with mail and no hook path
-        Note over UI,C: useHive / workerWake types a guarded inbox nudge into the PTY
+        C->>C: tiếp tục làm request
+        C->>FS: trả lời qua agents/C/outbox (act: inform/done, hops+1)
+    else idle, có mail và không có đường hook
+        Note over UI,C: useHive / workerWake gõ một lời nhắc inbox có bảo vệ vào PTY
     end
 ```
 
-Message schema (FIPA-lite speech acts) is in `HIVE.md §4`; the TypeScript shape is
-`HiveMessage` in `src/preload/index.ts`. Anti-loop rules: `hops` cap, only
-`request|query|propose` require replies, idempotent via `cursor.json`.
+Schema message (speech act kiểu FIPA-lite) nằm trong `HIVE.md §4`; dạng TypeScript là
+`HiveMessage` trong `src/preload/index.ts`. Quy tắc chống lặp: giới hạn `hops`, chỉ
+`request|query|propose` cần trả lời, idempotent nhờ `cursor.json`.
 
-### Orchestration
+### Điều phối
 
 ```mermaid
 flowchart LR
-    Human(["You"]) -- "command bar / voice / Slack / webhook" --> God["Michael (god)"]
-    God -- "routine: resolve itself" --> God
+    Human(["Bạn"]) -- "command bar / giọng nói / Slack / webhook" --> God["Michael (god)"]
+    God -- "việc thường: tự xử lý" --> God
     God -- "request + task spec" --> W1["Worker"] & W2["Worker"]
     W1 & W2 -- "done / inform" --> God
-    God -- "critical: spend, deletion, scope" --> Ask["Ask me tab<br/>(human questions in tasks.json)"]
+    God -- "quan trọng: chi tiêu, xoá dữ liệu, phạm vi" --> Ask["Tab Ask me<br/>(câu hỏi cho người trong tasks.json)"]
     Ask --> Human
-    HB["Heartbeat mission<br/>(off by default)"] -. "digest" .-> God
+    HB["Heartbeat mission<br/>(mặc định tắt)"] -. "digest" .-> God
 ```
 
 ---
 
-## 7. Hook event plane and avatar state
+## 7. Hook event plane và trạng thái avatar
 
-Every lifecycle event from every agent arrives at one place, `HookServer.handle()`, by one of two
-transports (Unix socket via a shim, or loopback HTTP for Claude Code 2.1.63+). It does three things
-with it: **reply** to the agent (control), **record** facts (usage, sessions, proofs), and **fan out**
-to every floor window.
+Mọi lifecycle event từ mọi agent đổ về một chỗ, `HookServer.handle()`, qua một trong hai transport
+(Unix socket qua shim, hoặc HTTP loopback cho Claude Code 2.1.63+). Nó làm ba việc: **reply** cho
+agent (điều khiển), **ghi lại** dữ kiện (usage, session, proof), và **fan out** tới mọi cửa sổ floor.
 
 ```mermaid
 flowchart LR
@@ -419,20 +418,20 @@ flowchart LR
     HS --> BK["CircuitBreaker<br/>recordToolUse / recordError"]
     HS --> HV["HiveManager<br/>sessions, log.jsonl"]
     HS --> WW["WorkerWakeWatchdog"]
-    HS -- "fanOutHookSink" --> W["all floor windows"]
+    HS -- "fanOutHookSink" --> W["mọi cửa sổ floor"]
 
     W -- "hive:hookEvent" --> UH["useHive.ts"]
     W -- "hive:contextUpdate" --> UH
     W -- "hive:modelUpdate" --> UH
-    W -- "control:approvalRequest<br/>(focused window only)" --> UH
+    W -- "control:approvalRequest<br/>(chỉ window đang focus)" --> UH
     UH --> ST["zustand store<br/>Agent.status / station / action"]
-    ST --> FL["OfficeFloor (Pixi)<br/>character walks to station"]
+    ST --> FL["OfficeFloor (Pixi)<br/>nhân vật đi tới station"]
     ST --> CARD["AgentStrip / AgentCard / badges"]
 ```
 
-Tool → station mapping (`stationForTool` in `useHive.ts`) is what makes characters walk:
+Mapping Tool → station (`stationForTool` trong `useHive.ts`) là thứ làm nhân vật di chuyển:
 
-| Tool | Station | Carry glyph |
+| Tool | Station | Glyph mang theo |
 | --- | --- | --- |
 | Read / Grep / Glob / list | `shelf` | Read |
 | Bash / run_command | `terminal` | Bash |
@@ -441,12 +440,12 @@ Tool → station mapping (`stationForTool` in `useHive.ts`) is what makes charac
 | TodoWrite | `board` | |
 | `mcp__*` | `mcp` | MCP |
 
-The renderer `HookEvent` contract is deliberately small (`src/shared/hookEvents.ts`: event, tool,
-notificationType, source, message, blocked, promptTail) and validated before crossing IPC.
+Contract `HookEvent` phía renderer được cố ý giữ nhỏ (`src/shared/hookEvents.ts`: event, tool,
+notificationType, source, message, blocked, promptTail) và được validate trước khi đi qua IPC.
 
 ---
 
-## 8. Renderer (frontend) structure
+## 8. Cấu trúc renderer (frontend)
 
 ### 8.1 Layout
 
@@ -454,11 +453,11 @@ notificationType, source, message, blocked, promptTail) and validated before cro
 flowchart TB
     App["App.tsx"]
     App --> Boot["BootSplashGate / MichaelBooting /<br/>OnboardingWizard / HivePicker"]
-    App --> Top["Window bar: LimitsChip, UpdateBadge,<br/>theme, WindowMenuButton"]
-    App --> Strip["AgentStrip<br/>(roster cards, drag reorder)"]
-    App --> Center["CommandCenterPanel<br/>(Michael's surface)"]
-    App --> Side["AgentDetailPanel<br/>(selected agent sidebar)"]
-    App --> Over["Overlays: FullscreenTerminal (focus mode),<br/>TaskDetailOverlay, IdePanel, SettingsModal,<br/>AddAgentModal, toasts"]
+    App --> Top["Thanh cửa sổ: LimitsChip, UpdateBadge,<br/>theme, WindowMenuButton"]
+    App --> Strip["AgentStrip<br/>(card roster, kéo để sắp xếp)"]
+    App --> Center["CommandCenterPanel<br/>(khu vực của Michael)"]
+    App --> Side["AgentDetailPanel<br/>(sidebar agent đang chọn)"]
+    App --> Over["Overlay: FullscreenTerminal (focus mode),<br/>TaskDetailOverlay, IdePanel, SettingsModal,<br/>AddAgentModal, toast"]
 
     Center --> T1["terminal"]
     Center --> T2["floor (OfficeFloor, Pixi)"]
@@ -466,7 +465,7 @@ flowchart TB
     Center --> T4["human (AskMeTab)"]
     Center --> T5["triggers / trigger-history"]
     Center --> T6["memory / graph"]
-    Center --> T7["activity (log.jsonl + board.md, polled 3 s)"]
+    Center --> T7["activity (log.jsonl + board.md, poll 3 s)"]
     Center --> T8["skills / workers"]
 
     Side --> S1["terminal (PtyTerminalView)"]
@@ -476,7 +475,7 @@ flowchart TB
     Side --> S5["traces (ToolWaterfall)"]
 ```
 
-### 8.2 Renderer data flow
+### 8.2 Luồng dữ liệu renderer
 
 ```mermaid
 flowchart LR
@@ -490,15 +489,15 @@ flowchart LR
     subgraph Hooks["React hooks"]
         UH["useHive"]
         UT["useTelemetry<br/>useFleetTelemetry / useAgentSpans"]
-        TP["terminalPool<br/>(xterm instances)"]
+        TP["terminalPool<br/>(các instance xterm)"]
         UR["useRestoreTeam"]
     end
     subgraph Store["zustand (store/store.ts)"]
         AG["agents[]"]
         QU["queues (message queue)"]
-        UIS["ui: selection, tabs,<br/>focus mode, IDE"]
+        UIS["ui: selection, tab,<br/>focus mode, IDE"]
     end
-    subgraph Views["Views"]
+    subgraph Views["View"]
         FL["OfficeFloor"]
         CC["CommandCenterPanel"]
         AD["AgentDetailPanel"]
@@ -514,110 +513,110 @@ flowchart LR
     Store --> FL & CC & AD
 ```
 
-### 8.3 Directory map
+### 8.3 Bản đồ thư mục
 
-| Path | Purpose |
+| Đường dẫn | Mục đích |
 | --- | --- |
-| `App.tsx`, `main.tsx` | Shell, layout, boot gating |
-| `store/` | `store.ts` (single zustand store, ~1.4k lines), `config.ts`, `taskLedger.ts`, `focusMode.ts`, `mockEvents.ts` (legacy demo loop) |
-| `hooks/` | `useHive.ts` (event glue, 1.7k lines), `useTelemetry.ts`, restore/respawn, queue delivery |
-| `components/` | ~80 panels and widgets (pixel UI kit: `PixelPanel`, `PixelButton`, `PixelBadge`) |
-| `scene/office/` | Pixi floor: `OfficeFloor.tsx` (2k lines), `Character.ts`, `Camera.ts`, pathfinding, bubbles, themes, seasons |
-| `design/` | `tokens.css` / `tokens.ts` (design source of truth), theme (light/dark), seasons |
-| `ide/` | Monaco-based mini IDE (files, diff, source control) |
-| `realtime/` | Voice Michael (WebRTC), cost HUD, completion toasts |
-| `i18n/` | i18next with 11 locales, RTL support |
+| `App.tsx`, `main.tsx` | Shell, layout, chặn khi boot |
+| `store/` | `store.ts` (một zustand store duy nhất, ~1.4k dòng), `config.ts`, `taskLedger.ts`, `focusMode.ts`, `mockEvents.ts` (vòng demo cũ) |
+| `hooks/` | `useHive.ts` (keo nối event, 1.7k dòng), `useTelemetry.ts`, restore/respawn, giao queue |
+| `components/` | ~80 panel và widget (pixel UI kit: `PixelPanel`, `PixelButton`, `PixelBadge`) |
+| `scene/office/` | Sàn Pixi: `OfficeFloor.tsx` (2k dòng), `Character.ts`, `Camera.ts`, tìm đường, bong bóng thoại, theme, mùa |
+| `design/` | `tokens.css` / `tokens.ts` (nguồn sự thật cho design), theme (sáng/tối), mùa |
+| `ide/` | Mini IDE dựa trên Monaco (file, diff, source control) |
+| `realtime/` | Michael giọng nói (WebRTC), cost HUD, toast báo hoàn thành |
+| `i18n/` | i18next với 11 ngôn ngữ, hỗ trợ RTL |
 
 ---
 
-## 9. State and storage
+## 9. State và storage
 
 ```mermaid
 flowchart TB
-    subgraph UD["Electron userData (per user)"]
+    subgraph UD["Electron userData (theo user)"]
         CFG["config.json<br/>HarnessConfig"]
         DB[("SQLite (db.ts)<br/>kv, command_history")]
-        SEC["sealed secrets<br/>integration-secrets.json"]
-        STORES["~20 small stores<br/>(slack/worker/trigger history …)"]
+        SEC["secret đã seal<br/>integration-secrets.json"]
+        STORES["~20 store nhỏ<br/>(lịch sử slack/worker/trigger …)"]
         TID["telemetry-install-id"]
     end
-    subgraph HH["&lt;harnessHome&gt;  (user-chosen folder)"]
-        ROS["roster.json<br/>floor cards"]
+    subgraph HH["&lt;harnessHome&gt;  (thư mục người dùng chọn)"]
+        ROS["roster.json<br/>card trên sàn"]
         subgraph HV["hive/  (git)"]
             H1["registry.json · tasks.json · board.md"]
             H2["log.jsonl · cost-ledger.jsonl"]
             H3["fleet.json · token-usage.json"]
-            H4["agents/&lt;id&gt;/ memory, mailboxes"]
+            H4["agents/&lt;id&gt;/ memory, mailbox"]
         end
         PAL["MemPalace store<br/>(semantic memory)"]
     end
-    subgraph EXT["Engine-owned (read only)"]
+    subgraph EXT["Do engine sở hữu (chỉ đọc)"]
         CT["~/.claude/projects/*.jsonl<br/>transcripts"]
         CX["CODEX_HOME sessions"]
     end
-    subgraph MEMO["In memory only"]
-        SP["tool span ring buffer<br/>(200 / agent)"]
+    subgraph MEMO["Chỉ trong bộ nhớ"]
+        SP["ring buffer tool span<br/>(200 / agent)"]
         LS["renderer localStorage<br/>+ zustand"]
     end
 ```
 
-| Data | Where | Durable? | Who writes |
+| Dữ liệu | Ở đâu | Lâu dài? | Ai ghi |
 | --- | --- | --- | --- |
-| App config | `userData/config.json` | yes | main (`config.ts`) |
-| Roster on the floor | `<harnessHome>/roster.json` | yes | main via renderer IPC |
-| Hive state, mail, tasks | `<harnessHome>/hive/**` | yes, git versioned | agents (own folder), main (router, commits) |
-| Event log | `hive/log.jsonl` | yes, append only | main |
-| Cost ledger | `hive/cost-ledger.jsonl` | yes | main (from usage samples) |
-| Tool spans | memory ring buffer | **no** | `telemetry.ts` |
-| Transcripts / history | engine's own folders | yes (engine owned) | the CLI |
-| Command history | SQLite | yes | main |
-| UI prefs, selection | localStorage / zustand | partly | renderer |
+| Config app | `userData/config.json` | có | main (`config.ts`) |
+| Roster trên sàn | `<harnessHome>/roster.json` | có | main qua IPC từ renderer |
+| State hive, mail, task | `<harnessHome>/hive/**` | có, version bằng git | agent (thư mục riêng), main (router, commit) |
+| Event log | `hive/log.jsonl` | có, chỉ append | main |
+| Cost ledger | `hive/cost-ledger.jsonl` | có | main (từ usage sample) |
+| Tool span | ring buffer trong bộ nhớ | **không** | `telemetry.ts` |
+| Transcript / lịch sử | thư mục riêng của engine | có (engine sở hữu) | chính CLI đó |
+| Lịch sử lệnh | SQLite | có | main |
+| Tuỳ chọn UI, selection | localStorage / zustand | một phần | renderer |
 
 ---
 
-## 10. Observability today
+## 10. Observability hiện tại
 
-There are **two separate telemetry systems**, do not confuse them:
+Có **hai hệ thống telemetry tách biệt**, đừng nhầm lẫn:
 
 | | `telemetry.ts` (AI observability) | `analytics.ts` (product analytics) |
 | --- | --- | --- |
-| Direction | Inbound, loopback only | Outbound to PostHog |
-| Data | Tokens, cost, tool spans, API errors per agent | Anonymous counts (app launched, agent spawned…) |
-| Contract | `AgentUsageSample`, `ToolSpan`, `TelemetryEvent` | `TELEMETRY.md` allowlist |
-| Extend for our spec? | **Yes, this is our main seam** | Only if we want product metrics, keep allowlist in sync |
+| Chiều | Vào, chỉ loopback | Ra ngoài, tới PostHog |
+| Dữ liệu | Token, cost, tool span, API error theo từng agent | Số đếm ẩn danh (app khởi động, agent được spawn…) |
+| Contract | `AgentUsageSample`, `ToolSpan`, `TelemetryEvent` | allowlist trong `TELEMETRY.md` |
+| Mở rộng cho spec của ta? | **Có, đây là điểm nối chính** | Chỉ khi cần product metrics, giữ allowlist đồng bộ |
 
 ### 10.1 Signal pipeline
 
 ```mermaid
 flowchart LR
-    subgraph Sources
+    subgraph Sources["Nguồn"]
         OTEL["Claude Code OTel<br/>metrics: token.usage, cost.usage<br/>logs: tool_result, api_error"]
-        HOOK["Hook events<br/>PreToolUse, Stop, Notification,<br/>status line (context, rate limits),<br/>CostSample (proxy engines)"]
-        TR["Transcripts JSONL<br/>(fallback usage, history)"]
+        HOOK["Hook event<br/>PreToolUse, Stop, Notification,<br/>status line (context, rate limit),<br/>CostSample (engine proxy)"]
+        TR["Transcript JSONL<br/>(usage dự phòng, lịch sử)"]
         CXU["codexUsage / agyUsage"]
-        PTYB["PTY bytes<br/>(usePtyParser heuristics)"]
-        HL["hive actions<br/>(router, spawn, tasks…)"]
+        PTYB["Byte PTY<br/>(heuristic của usePtyParser)"]
+        HL["hành động hive<br/>(router, spawn, task…)"]
     end
 
     subgraph Main["Main process"]
-        TC["TelemetryCollector<br/>allowlisted attrs, PII free"]
+        TC["TelemetryCollector<br/>attr có allowlist, không PII"]
         UP["UsageProvider seam<br/>getAgentUsage / onAgentUsage"]
         RING["span ring buffer"]
         HS["HookServer"]
         BRK["CircuitBreaker"]
         LED["cost-ledger.jsonl"]
-        TU["token-usage.json<br/>(per quarter hour)"]
+        TU["token-usage.json<br/>(mỗi 15 phút)"]
         LOG["log.jsonl"]
         LIM["usageLimits"]
     end
 
     subgraph UI["Renderer"]
-        TWF["ToolWaterfall (traces tab)"]
+        TWF["ToolWaterfall (tab traces)"]
         GA["ContextGauge, cost / token chips"]
         LC["LimitsChip"]
-        ACT["Activity tab"]
+        ACT["Tab Activity"]
         HV["HistoryView"]
-        AV["Avatars + badges"]
+        AV["Avatar + badge"]
         HUD["Realtime CostHud"]
     end
 
@@ -644,162 +643,161 @@ flowchart LR
     PTYB --> AV
 ```
 
-### 10.2 What exists vs. gaps
+### 10.2 Đã có gì và còn thiếu gì
 
-| Capability | Today | Gap (opportunity) |
+| Năng lực | Hiện tại | Khoảng trống (cơ hội) |
 | --- | --- | --- |
-| Per-agent cost and tokens | ✅ live (OTel for Claude, others via readers) | No per-task or per-conversation attribution |
-| Tool-call timeline | ✅ `ToolWaterfall`, last 60 spans, Claude only | Spans are not persisted (ring of 200, lost on restart); no input/args; no nesting |
-| Agent-to-agent message trace | ⚠️ `log.jsonl` + `ThreadsPanel`, polled | No causal trace linking human request → god → worker → tool calls |
-| Context window usage | ✅ `ContextGauge` from status line | No history/trend |
-| Errors / loops / runaway | ✅ breaker levels, api_error storms | Breaker decisions not visualized as a timeline |
-| Plan limits (5h / weekly) | ✅ `LimitsChip` | No forecast |
-| Event log | ⚠️ `log.jsonl`, dozens of event kinds, untyped JSON | No schema, no query UI, no filters |
-| Export to external tools | ❌ | No OTLP re-export (Langfuse, Phoenix, Jaeger, Grafana) |
-| Non-Claude engines | ⚠️ usage only | No tool spans for codex/gemini/proxy engines |
+| Cost và token theo agent | ✅ live (OTel cho Claude, các engine khác qua reader) | Chưa quy về được từng task hay từng hội thoại |
+| Timeline tool call | ✅ `ToolWaterfall`, 60 span gần nhất, chỉ Claude | Span không được lưu (ring 200, mất khi restart); không có input/args; không lồng nhau |
+| Trace message giữa các agent | ⚠️ `log.jsonl` + `ThreadsPanel`, dạng poll | Không có causal trace nối request của người → god → worker → tool call |
+| Mức dùng context window | ✅ `ContextGauge` từ status line | Không có lịch sử/xu hướng |
+| Lỗi / vòng lặp / runaway | ✅ breaker level, bão api_error | Quyết định của breaker chưa được vẽ thành timeline |
+| Giới hạn plan (5h / tuần) | ✅ `LimitsChip` | Không có dự báo |
+| Event log | ⚠️ `log.jsonl`, hàng chục loại event, JSON không có kiểu | Không schema, không UI query, không filter |
+| Export ra công cụ bên ngoài | ❌ | Không re-export OTLP (Langfuse, Phoenix, Jaeger, Grafana) |
+| Engine không phải Claude | ⚠️ chỉ có usage | Không có tool span cho codex/gemini/engine proxy |
 
 ---
 
-## 11. Guardrails and control
+## 11. Guardrail và điều khiển
 
 ```mermaid
 flowchart LR
-    subgraph Inputs
+    subgraph Inputs["Đầu vào"]
         U["usage samples<br/>(Δtokens / Δt, $)"]
-        T["repeated identical tool calls"]
-        E["api_error storms"]
-        P["file mtime progress"]
+        T["tool call giống hệt lặp lại"]
+        E["bão api_error"]
+        P["tiến độ theo mtime của file"]
     end
     B{"CircuitBreaker.tick()<br/>(breaker beat)"}
     U & T & E & P --> B
-    B -- "healthy" --> H["no action"]
-    B -- "steering" --> S["steer: additionalContext<br/>on next hook"]
-    B -- "constrained" --> C["gate tools (PreToolUse deny)"]
-    B -- "stopped (hardStop only)" --> K["halt / kill + archive"]
-    B -- "control:breakerState" --> UI["avatars, badges"]
+    B -- "healthy" --> H["không làm gì"]
+    B -- "steering" --> S["steer: additionalContext<br/>ở hook kế tiếp"]
+    B -- "constrained" --> C["chặn tool (PreToolUse deny)"]
+    B -- "stopped (chỉ khi hardStop)" --> K["halt / kill + archive"]
+    B -- "control:breakerState" --> UI["avatar, badge"]
 ```
 
-`ControlRegistry` (`control.ts`) is how both the human and the breaker steer an agent **through hook
-replies** rather than typing into the PTY: pause (deny tools), steer (inject context once), halt
-(`continue:false`). Token caps per agent and `LiveCountGuard` (stop an agent whose usage cannot be
-counted) complete the picture.
+`ControlRegistry` (`control.ts`) là cách cả người và breaker steer một agent **qua hook reply**
+thay vì gõ vào PTY: pause (deny tool), steer (inject context một lần), halt (`continue:false`).
+Token cap theo agent và `LiveCountGuard` (dừng agent không đếm được usage) hoàn thiện bức tranh.
 
 ---
 
-## 12. Inbound channels: voice, Slack, webhooks, schedules
+## 12. Kênh đầu vào: giọng nói, Slack, webhook, lịch chạy
 
 ```mermaid
 flowchart LR
-    Voice["Voice Michael<br/>(OpenAI Realtime, WebRTC)"] -- "realtime:* tools,<br/>tiered confirm in main" --> Main
+    Voice["Michael giọng nói<br/>(OpenAI Realtime, WebRTC)"] -- "tool realtime:*,<br/>xác nhận theo tầng trong main" --> Main
     Slack["Slack (Events API / socket / poller)"] --> Main
-    WH["Webhooks (secret-gated, tunnel)"] --> Main
-    Sched["Schedules / missions<br/>(weekly schedule, heartbeat)"] --> Main
-    Ctx["Context triggers<br/>(context window thresholds)"] --> Main
-    Main["Main process"] -- "hive.send to god<br/>+ kanban card" --> God["Michael"]
+    WH["Webhook (chặn bằng secret, tunnel)"] --> Main
+    Sched["Lịch chạy / mission<br/>(lịch tuần, heartbeat)"] --> Main
+    Ctx["Context trigger<br/>(ngưỡng context window)"] --> Main
+    Main["Main process"] -- "hive.send tới god<br/>+ card kanban" --> God["Michael"]
     God --> Workers["Workers"]
-    Workers -- "result" --> Main -- "reply in thread / token status" --> Slack & WH
+    Workers -- "kết quả" --> Main -- "trả lời trong thread / trạng thái token" --> Slack & WH
 ```
 
 ---
 
-## 13. Where UI/UX and observability live, and how to extend them
+## 13. UI/UX và observability nằm ở đâu, và mở rộng thế nào
 
-### 13.1 UI/UX touchpoints
+### 13.1 Các điểm chạm UI/UX
 
-| Concern | Files | Notes |
+| Vấn đề | File | Ghi chú |
 | --- | --- | --- |
-| Design tokens, theme | `src/renderer/src/design/tokens.css`, `tokens.ts`, `theme.ts`, `DESIGN.md` | All new UI must use `--cth-*` tokens. Pixel aesthetic (Animal Crossing × SNES) |
-| UI kit primitives | `components/PixelPanel.tsx`, `PixelButton.tsx`, `PixelBadge.tsx`, `Icon.tsx`, `settings/primitives.tsx` | Many components still use inline `style={{}}` objects |
-| App layout | `App.tsx`, `SidebarSplitter.tsx`, `AppSlots.tsx` | Three columns: strip, command center, detail sidebar |
-| Tabs | `CommandCenterPanel.tsx` (`CCTab`), `SidebarTabs.tsx` (`SidebarTab` in `store.ts`) | Adding a tab = add key + label + render branch |
-| Office scene | `scene/office/OfficeFloor.tsx`, `Character.ts`, `ToolBubble.ts`, `ThoughtBubble.ts`, `DeskScreen.ts`, `themeRegistry.ts` | Pixi; map/tiles come from a theme |
-| Agent card / status | `AgentStrip.tsx`, `AgentCard.tsx`, `agentRow/*`, `PixelBadge.tsx` (`StatusKind`) | |
-| Onboarding / settings | `OnboardingWizard.tsx`, `SettingsModal.tsx`, `settings/*` | |
-| Toasts / notices | `ToastHost.tsx`, `toast.ts`, `DegradedToast.tsx`, `BlockedBanner.tsx` | |
-| Copy / i18n | `i18n/locales/*.json` | 11 locales; new strings need at least `en.json` |
+| Design token, theme | `src/renderer/src/design/tokens.css`, `tokens.ts`, `theme.ts`, `DESIGN.md` | Mọi UI mới phải dùng token `--cth-*`. Phong cách pixel (Animal Crossing × SNES) |
+| Primitive của UI kit | `components/PixelPanel.tsx`, `PixelButton.tsx`, `PixelBadge.tsx`, `Icon.tsx`, `settings/primitives.tsx` | Nhiều component vẫn dùng object `style={{}}` inline |
+| Layout app | `App.tsx`, `SidebarSplitter.tsx`, `AppSlots.tsx` | Ba cột: strip, command center, sidebar chi tiết |
+| Tab | `CommandCenterPanel.tsx` (`CCTab`), `SidebarTabs.tsx` (`SidebarTab` trong `store.ts`) | Thêm một tab = thêm key + label + nhánh render |
+| Scene văn phòng | `scene/office/OfficeFloor.tsx`, `Character.ts`, `ToolBubble.ts`, `ThoughtBubble.ts`, `DeskScreen.ts`, `themeRegistry.ts` | Pixi; map/tile lấy từ theme |
+| Card / status của agent | `AgentStrip.tsx`, `AgentCard.tsx`, `agentRow/*`, `PixelBadge.tsx` (`StatusKind`) | |
+| Onboarding / cài đặt | `OnboardingWizard.tsx`, `SettingsModal.tsx`, `settings/*` | |
+| Toast / thông báo | `ToastHost.tsx`, `toast.ts`, `DegradedToast.tsx`, `BlockedBanner.tsx` | |
+| Nội dung chữ / i18n | `i18n/locales/*.json` | 11 ngôn ngữ; chuỗi mới cần ít nhất `en.json` |
 
-### 13.2 Observability extension points
+### 13.2 Các điểm mở rộng observability
 
 ```mermaid
 flowchart TB
-    subgraph Capture["1. Capture (main)"]
-        X1["TelemetryCollector.ingestLogs / ingestMetrics<br/>add events to ATTR_ALLOWLIST + TelemetryEvent"]
-        X2["HookServer.handle()<br/>derive spans from PreToolUse→PostToolUse<br/>for ALL hook engines"]
-        X3["HiveManager.appendLog()<br/>typed event schema + correlation ids"]
+    subgraph Capture["1. Thu thập (main)"]
+        X1["TelemetryCollector.ingestLogs / ingestMetrics<br/>thêm event vào ATTR_ALLOWLIST + TelemetryEvent"]
+        X2["HookServer.handle()<br/>suy ra span từ PreToolUse→PostToolUse<br/>cho MỌI engine có hook"]
+        X3["HiveManager.appendLog()<br/>event schema có kiểu + correlation id"]
     end
-    subgraph Persist["2. Persist"]
-        Y1["db.ts migration:<br/>spans, events, runs tables"]
-        Y2["or OTLP re-export<br/>(Langfuse / Phoenix / Jaeger)"]
+    subgraph Persist["2. Lưu trữ"]
+        Y1["migration db.ts:<br/>bảng spans, events, runs"]
+        Y2["hoặc re-export OTLP<br/>(Langfuse / Phoenix / Jaeger)"]
     end
-    subgraph Serve["3. Serve"]
-        Z1["new ipcMain handlers<br/>obs:query, obs:trace"]
+    subgraph Serve["3. Phục vụ"]
+        Z1["ipcMain handler mới<br/>obs:query, obs:trace"]
         Z2["preload: window.cth.obs*"]
     end
-    subgraph Show["4. Show (renderer)"]
-        V1["new CommandCenter tab<br/>'observability' dashboard"]
-        V2["upgrade ToolWaterfall<br/>(nesting, filters, persisted)"]
-        V3["floor overlays:<br/>cost heat, error halos"]
+    subgraph Show["4. Hiển thị (renderer)"]
+        V1["tab CommandCenter mới<br/>dashboard 'observability'"]
+        V2["nâng cấp ToolWaterfall<br/>(lồng nhau, filter, lưu lâu dài)"]
+        V3["overlay trên sàn:<br/>bản đồ nhiệt cost, vầng sáng lỗi"]
     end
     X1 & X2 & X3 --> Y1 & Y2
     Y1 --> Z1 --> Z2 --> V1 & V2 & V3
 ```
 
-Natural seams, in order of leverage:
+Các điểm nối tự nhiên, theo mức đòn bẩy:
 
-1. **`UsageProvider` (`src/main/usage.ts`)**, the locked contract for cost/tokens. Anything that
-   needs cost (dashboards, budgets, per-task attribution) should consume it rather than reading OTel.
-2. **`TelemetryCollector`** (`src/main/telemetry.ts`). Add new OTel event names (Claude Code also
-   emits `api_request`, `user_prompt`, `tool_decision`) to the allowlist, extend `TelemetryEvent`,
-   keep it PII free. Persist spans (today only a 200-entry ring).
-3. **`HookServer.handle()`** (`src/core/hookServer.ts`). The only engine-agnostic source. Pairing
-   `PreToolUse`/`PostToolUse` here would give tool spans for codex, gemini, opencode and pi too.
-4. **`HiveManager.appendLog()` / `log.jsonl`**. Add a typed schema (`src/shared/`) and a
-   `conversation`/`traceId` field so one human request can be followed across god, workers and tools.
-   Message objects already carry `conversation` and `in_reply_to`.
-5. **`PersistStore` (`src/main/db.ts`)**. Add migrations (append to the ordered array, never edit
-   a shipped one) for spans/events so history survives restarts and can be queried.
-6. **Renderer hooks** (`hooks/useTelemetry.ts`). New views should subscribe here or via a sibling
-   hook, then render in a new `CCTab` or `SidebarTab`.
-7. **Breaker** (`breaker.ts`). Its `BreakerDecision` stream is already rich; emitting it to a
-   timeline is a cheap win.
+1. **`UsageProvider` (`src/main/usage.ts`)**, contract đã khoá cho cost/token. Bất cứ thứ gì cần
+   cost (dashboard, ngân sách, quy cost về từng task) nên dùng nó thay vì đọc OTel.
+2. **`TelemetryCollector`** (`src/main/telemetry.ts`). Thêm tên OTel event mới (Claude Code còn
+   phát `api_request`, `user_prompt`, `tool_decision`) vào allowlist, mở rộng `TelemetryEvent`,
+   giữ không có PII. Lưu span lâu dài (hiện chỉ là ring 200 phần tử).
+3. **`HookServer.handle()`** (`src/core/hookServer.ts`). Nguồn duy nhất không phụ thuộc engine. Ghép
+   cặp `PreToolUse`/`PostToolUse` ở đây sẽ cho tool span cả với codex, gemini, opencode và pi.
+4. **`HiveManager.appendLog()` / `log.jsonl`**. Thêm schema có kiểu (`src/shared/`) và trường
+   `conversation`/`traceId` để theo được một request của người qua god, worker và tool.
+   Object message vốn đã mang `conversation` và `in_reply_to`.
+5. **`PersistStore` (`src/main/db.ts`)**. Thêm migration (append vào mảng có thứ tự, không bao giờ
+   sửa migration đã ship) cho span/event để lịch sử sống qua restart và query được.
+6. **Renderer hook** (`hooks/useTelemetry.ts`). View mới nên subscribe ở đây hoặc qua một hook anh em,
+   rồi render trong một `CCTab` hoặc `SidebarTab` mới.
+7. **Breaker** (`breaker.ts`). Stream `BreakerDecision` của nó đã khá giàu thông tin; đẩy nó ra một
+   timeline là chiến thắng rẻ.
 
-### 13.3 Suggested shape for an observability feature (not implemented)
+### 13.3 Hình dạng gợi ý cho một tính năng observability (chưa implement)
 
 ```mermaid
 sequenceDiagram
-    participant Human
+    participant Human as Người dùng
     participant God as Michael
     participant W as Worker
     participant HS as HookServer
     participant OBS as Obs store (SQLite)
     participant UI as Obs dashboard
 
-    Human->>God: request (traceId T minted at entry)
+    Human->>God: request (traceId T được tạo ở điểm vào)
     God->>W: hive message (conversation = T)
     W->>HS: PreToolUse (agent W, session S)
     HS->>OBS: span start {T, W, tool}
     W->>HS: PostToolUse
     HS->>OBS: span end {duration, ok}
     W->>God: done (conversation = T)
-    OBS-->>UI: trace T: god → worker → tools, cost, duration
+    OBS-->>UI: trace T: god → worker → tool, cost, thời lượng
 ```
 
 ---
 
-## 14. Gotchas for contributors
+## 14. Những điểm cần lưu ý cho contributor
 
-- **`index.ts` is huge (8.4k lines)** and is the composition root. Prefer adding new modules under
-  `src/main/` or `src/core/` and wiring them there, rather than growing it.
-- **Electron-free modules** (`src/core`, `telemetry.ts`, `hookSink.ts`, most of `src/shared`) are
-  kept that way so `node --test` can run them. Keep new logic pure and testable in `src/shared`.
-- **Types are redeclared by hand** across main, preload and renderer (e.g. `AgentUsageSample` appears
-  in `telemetry.ts`, `usage.ts`, `useTelemetry.ts`). Changing a contract means updating all copies.
-- **Only main commits to the hive**; agents must never run git there.
-- **Two windows ("floors")** can be open; hook events fan out to all of them. Each window ignores
-  agents it does not hold.
-- **PII rule:** observability data must stay allowlisted and PII free (OTel records carry emails
-  and account ids that are dropped on purpose).
-- **`mockEvents.ts`** is a legacy synthetic event loop from before real hooks existed.
-- **Upstream PR rules** (`CONTRIBUTING.md`) require before/after screenshots for UI changes; worth
-  keeping for our fork too.
-- Checks: `npm run typecheck` and `npm run test:focused`.
+- **`index.ts` rất lớn (8.4k dòng)** và là composition root. Nên thêm module mới dưới `src/main/`
+  hoặc `src/core/` rồi nối vào đó, thay vì làm nó phình thêm.
+- **Các module không phụ thuộc Electron** (`src/core`, `telemetry.ts`, `hookSink.ts`, phần lớn
+  `src/shared`) được giữ như vậy để `node --test` chạy được. Giữ logic mới thuần và test được trong `src/shared`.
+- **Type được khai báo lại bằng tay** ở main, preload và renderer (vd. `AgentUsageSample` xuất hiện
+  trong `telemetry.ts`, `usage.ts`, `useTelemetry.ts`). Đổi một contract nghĩa là phải sửa mọi bản sao.
+- **Chỉ main được commit vào hive**; agent không bao giờ được chạy git ở đó.
+- **Hai cửa sổ ("floor")** có thể mở cùng lúc; hook event fan out tới tất cả. Mỗi window bỏ qua
+  agent không thuộc về nó.
+- **Quy tắc PII:** dữ liệu observability phải nằm trong allowlist và không có PII (OTel record mang
+  email và account id, được cố ý bỏ đi).
+- **`mockEvents.ts`** là vòng event giả cũ từ trước khi có hook thật.
+- **Quy tắc PR của upstream** (`CONTRIBUTING.md`) yêu cầu ảnh chụp trước/sau cho thay đổi UI; nên giữ
+  cho fork của ta luôn.
+- Kiểm tra: `npm run typecheck` và `npm run test:focused`.
